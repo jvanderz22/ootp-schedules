@@ -6,7 +6,7 @@
 const REMINDERS = [
   {
     id: 'schedule',
-    after: '02-03',
+    after: '02-05',
     text: (season) => `Time to update the schedule: load \`wbf_schedule_${season}.lsdl\`.`,
   },
   {
