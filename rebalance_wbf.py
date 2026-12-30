@@ -1,7 +1,7 @@
 """Rebalance home and road games in the WBF schedules.
 
     pip install ortools
-    python3 rebalance_wbf.py     # wbf_schedules/ -> wbf_schedules/rebalanced/
+    python3 rebalance_wbf.py     # wbf_schedules/legacy/ -> wbf_schedules/rebalanced/
 
 Only the host of a series ever changes. Dates, opponents and off-days stay put.
   * Two teams that meet in equal-length series, one hosted by each, may trade
@@ -132,7 +132,7 @@ def write(source, target, hosts):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--source', type=Path, default=ROOT / 'wbf_schedules')
+    parser.add_argument('--source', type=Path, default=ROOT / 'wbf_schedules' / 'legacy')
     parser.add_argument('--out', type=Path, default=ROOT / 'wbf_schedules' / 'rebalanced')
     parser.add_argument('--seconds', type=float, default=50, help='search time; longer may find less travel')
     args = parser.parse_args()

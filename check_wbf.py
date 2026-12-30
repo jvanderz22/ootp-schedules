@@ -2,7 +2,7 @@
 
     python3 check_wbf.py                          # check wbf_schedules/
     python3 check_wbf.py DIR                      # check another folder
-    python3 check_wbf.py DIR --baseline ORIG_DIR  # also prove DIR only changed who hosts
+    python3 check_wbf.py --baseline wbf_schedules/legacy  # also prove only hosts changed
     python3 check_wbf.py DIR --teams              # per-team home/road table
 
 Exits 1 if any check fails.
