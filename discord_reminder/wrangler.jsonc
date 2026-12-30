@@ -15,7 +15,6 @@
 	},
 	"vars": {
 		"DATE_URL": "https://atl-01.statsplus.net/wbf/api/date/",
-		"REMIND_AFTER": "02-03",
 		"FIRST_SEASON": "2123"
 	},
 	// DISCORD_WEBHOOK_URL and DISCORD_ROLE_ID are secrets, never put them here.
