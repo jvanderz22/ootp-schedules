@@ -1,21 +1,27 @@
 """Shared by rebalance_wbf.py and make_actuals.py: renumber teams and write schedule files."""
 import re
 
-from check_wbf import (EARLY_DIVISION_ROUNDS, FILES, MAX_DAYS_WITHOUT_OFF, MAX_LEAD,
-                       MIN_ROUNDS_BETWEEN, OPENING_HOME_GAMES, division, expected_opponent,
-                       final_weekend_outsiders, league)
+from check_wbf import (EARLY_DIVISION_ROUNDS, EARLY_GAMES, FILES, TARGET_ALTERNATING, MAX_DAYS_WITHOUT_OFF,
+                       MAX_LEAD, MAX_LEAD_EARLY, MIN_ROUNDS_BETWEEN, OPENING_HOME_GAMES, TEAMS,
+                       division, expected_opponent, final_weekend_outsiders, league)
 
 LONGEST_STAND = 13  # games; the legacy files allow 14
 
 
+def renumbering(outsiders, turn):
+    """{team: new number} that moves the final-weekend outsiders to this turn's place in their division."""
+    shift = {(league(t), division(t)): turn - (t - 1) for t in outsiders}
+    result = {}
+    for team in TEAMS:
+        first = (team - 1) // 5 * 5
+        result[team] = first + (team - 1 - first + shift[league(team), division(team)]) % 5 + 1
+    return result
+
+
 def rotate(games, turn):
     """Renumber teams inside each division so the right one is outside on the final weekend."""
-    shift = {(league(t), division(t)): turn - (t - 1) for t in final_weekend_outsiders(games)}
-
-    def new(team):
-        first = (team - 1) // 5 * 5
-        return first + (team - 1 - first + shift[league(team), division(team)]) % 5 + 1
-    return [(day, new(away), new(home)) for day, away, home in games]
+    new = renumbering(final_weekend_outsiders(games), turn)
+    return [(day, new[away], new[home]) for day, away, home in games]
 
 
 BUILT_TEMPLATE = """\
@@ -25,7 +31,7 @@ BUILT_TEMPLATE = """\
 #  2. Series days were adjusted to fit, with as few changes as possible.
 #     Some division series traded lengths, 3 games for 4.
 #  3. Home teams were chosen again by a solver to meet the limits above
-#     with as few switches between home and road as it could find.
+#     with as few home/road switches and one-series stands as it could find.
 #  4. Teams were renumbered inside their divisions to make the four files
 #     and to rotate the final weekend.
 #
@@ -41,9 +47,12 @@ BUILT_SEASON = """\
 #      - At least {early} division rounds in the first two weeks
 #      - At least {between} rounds between two meetings of the same teams
 #  3. Series days and home teams were chosen by a solver to meet the limits
-#     above. Several round orders were tried and the one with the fewest
-#     road trips was kept.
+#     above. Several round orders were tried and the one with the best
+#     travel was kept.
 #  4. Teams were renumbered inside their divisions to rotate the final weekend.
+#  5. When one team in an opening series had fewer home openers in earlier
+#     seasons, it hosts. If they were level, the one that last hosted longer
+#     ago does.
 #
 # A rebuild can give a different schedule, so this file is the official copy.
 #
@@ -106,9 +115,14 @@ HEADER = """\
 # HOME AND ROAD BALANCE (limits every team meets)
 #
 {windows}
-#  - Home games minus road games stays within +/-{lead} all season
+#  - Home games minus road games stays within +/-{early_lead} for the first {early_games}
+#    games and +/-{lead} after that
 #  - No homestands or road trips longer than {stand} games
 #  - 81 home and 81 road games
+#
+# Travel goals, met as far as the limits allow:
+#  - Homestands and road trips of at least 2 series
+#  - No more than {alternating} series in a row that switch between home and road
 #
 #
 # CALENDAR
@@ -152,7 +166,8 @@ def header(number, cycle, year=None):
         outsiders=', '.join(str(first + place) for first in range(0, 40, 5)),
         windows='\n'.join(f'#  - {low} to {high} of the first {n} games at home'
                           for n, (low, high) in OPENING_HOME_GAMES.items()),
-        lead=MAX_LEAD, stand=LONGEST_STAND, streak=MAX_DAYS_WITHOUT_OFF)
+        lead=MAX_LEAD, early_lead=MAX_LEAD_EARLY, early_games=EARLY_GAMES, alternating=TARGET_ALTERNATING,
+        stand=LONGEST_STAND, streak=MAX_DAYS_WITHOUT_OFF)
 
 
 def replace_header(text, number, cycle, year=None):

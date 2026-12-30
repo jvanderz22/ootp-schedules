@@ -12,7 +12,7 @@ What changes from the legacy files:
      are Mon-Wed and Fri-Sun with Thursday off for everyone.
   2. Dates. Series days are adjusted to fit, with as few changes as possible.
   3. Hosts are chosen again to stay within the balance limits in check_wbf.py,
-     with as few switches between home and road as the solver finds.
+     with as few home/road switches and one-series stands as the solver finds.
 Who plays whom, and how often, does not change.
 
 The team outside its division on the final weekend rotates. File 1 uses the first
@@ -26,11 +26,16 @@ from pathlib import Path
 
 from ortools.sat.python import cp_model
 
-from check_wbf import (FILES, MAX_DAYS_WITHOUT_OFF, MAX_LEAD, OPENING_HOME_GAMES, ROOT, TEAMS,
+from check_wbf import (FILES, MAX_DAYS_WITHOUT_OFF, TARGET_ALTERNATING, MAX_LEAD, MAX_LEAD_EARLY,
+                       EARLY_GAMES, OPENING_HOME_GAMES, ROOT, TEAMS,
                        division, league, load, team_games)
 from wbf_files import LONGEST_STAND, rotate, write
 
 LAST_DAY = 182
+
+# Travel goals, as costs next to 1 for each home/road switch. The limits always come first.
+SINGLE_SERIES_COST = 2  # a homestand or trip of one series
+ALTERNATING_COST = 10   # switching for more than TARGET_ALTERNATING series in a row
 
 # Rounds are numbered 2 * week, plus 1 for the weekend half. {slot: legacy round}
 # Chosen from every order of the closest round robin to keep rematches spread out.
@@ -116,8 +121,8 @@ def choose_days(rounds, seconds, workers=0):
     return sorted(series, key=lambda s: s[0][0])
 
 
-def choose_hosts(series, seconds, workers=0):
-    """Return {(day, pair): host} within the balance limits."""
+def choose_hosts(series, seconds, workers=0, open_at_home=()):
+    """Return {(day, pair): host} within the balance limits. Teams in open_at_home host their first series."""
     model = cp_model.CpModel()
     # True when the lower-numbered team hosts the series.
     low_hosts = [model.new_bool_var('') for _ in series]
@@ -134,21 +139,31 @@ def choose_hosts(series, seconds, workers=0):
             model.add(low_hosts[group[0]] + low_hosts[group[1]] == 1)
     one_offs = {group[0] for group in groups.values() if len(group) == 1}
 
-    switches = []
+    switches, singles, overs = [], [], []
     for team in TEAMS:
         mine = [i for i, (_, pair) in enumerate(series) if team in pair]
         # Four single interleague series: host two.
         model.add(sum(at_home(i, team) for i in mine if i in one_offs) == 2)
 
+        if team in open_at_home:
+            model.add(at_home(mine[0], team) == 1)
+
+        mine_switches = []
         played = home_games = 0
         for k, i in enumerate(mine):
             size, home = len(series[i][0]), at_home(i, team)
             for n, (low, high) in OPENING_HOME_GAMES.items():
                 if played < n <= played + size:
                     model.add_linear_constraint(home_games + home * (n - played), low, high)
+            if played < EARLY_GAMES < played + size:
+                # The early limit runs out partway through this series.
+                part = EARLY_GAMES - played
+                model.add_linear_constraint(2 * (home_games + home * part) - EARLY_GAMES,
+                                            -MAX_LEAD_EARLY, MAX_LEAD_EARLY)
             home_games += home * size
             played += size
-            model.add_linear_constraint(2 * home_games - played, -MAX_LEAD, MAX_LEAD)
+            lead = MAX_LEAD_EARLY if played <= EARLY_GAMES else MAX_LEAD
+            model.add_linear_constraint(2 * home_games - played, -lead, lead)
 
             # The shortest stretch from here that is over the limit can't be all home or all road.
             stretch, length = [], 0
@@ -163,12 +178,22 @@ def choose_hosts(series, seconds, workers=0):
                 switch = model.new_bool_var('')
                 model.add(switch >= home - before)
                 model.add(switch >= before - home)
-                switches.append(switch)
+                mine_switches.append(switch)
+        for k in range(len(mine_switches) - TARGET_ALTERNATING + 1):
+            over = model.new_bool_var('')
+            model.add(sum(mine_switches[k:k + TARGET_ALTERNATING]) <= TARGET_ALTERNATING - 1 + over)
+            overs.append(over)
+        switches += mine_switches
+        # A switch on both sides of a series makes it a one-series stand.
+        for before, after in zip([1] + mine_switches, mine_switches + [1]):
+            single = model.new_bool_var('')
+            model.add(single >= before + after - 1)
+            singles.append(single)
     # Finding any answer is much quicker without a goal, so do that first and improve on it.
     first = run(model, seconds, 'set of hosts', workers)
     for i, variable in enumerate(low_hosts):
         model.add_hint(variable, first.value(variable))
-    model.minimize(sum(switches))
+    model.minimize(sum(switches) + SINGLE_SERIES_COST * sum(singles) + ALTERNATING_COST * sum(overs))
     solver = run(model, seconds, 'set of hosts', workers)
     return {(day, pair): min(pair) if solver.value(low_hosts[i]) else max(pair)
             for i, (days, pair) in enumerate(series) for day in days}

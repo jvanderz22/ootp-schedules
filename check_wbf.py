@@ -26,7 +26,9 @@ GAME_RE = re.compile(r'<GAME day="(\d+)" time="(\d+)" away="(\d+)" home="(\d+)" 
 
 # Balance limits. "Lead" is home games minus road games played so far.
 OPENING_HOME_GAMES = {10: (3, 7), 20: (7, 13), 30: (12, 18), 40: (17, 23)}
-MAX_LEAD = 7
+EARLY_GAMES = 40
+MAX_LEAD_EARLY = 7       # through the first EARLY_GAMES games
+MAX_LEAD = 10            # after that
 MAX_STAND = 14           # games in one homestand or road trip (from the file header)
 MAX_DAYS_WITHOUT_OFF = 20  # from the file header
 
@@ -35,6 +37,8 @@ MAX_DAYS_WITHOUT_OFF = 20  # from the file header
 MIN_ROUNDS_BETWEEN = 3      # rounds between two meetings of the same teams
 EARLY_SLOTS = 4             # half-weeks: the first two weeks
 EARLY_DIVISION_ROUNDS = 2
+TARGET_ALTERNATING = 4      # series in a row that switch between home and road every time; a goal, not a rule
+MAX_OPENER_SPREAD = 2       # most home openers by one team minus fewest, over all seasons
 INTERLEAGUE_SLOTS = {6, 14, 15, 20, 21}     # late April, late May, mid-June
 
 
@@ -92,6 +96,7 @@ def balance(log):
     return {
         'home': {n: sum(flags[:n]) for n in OPENING_HOME_GAMES},
         'high': max(0, *leads), 'low': min(0, *leads),
+        'early': max(map(abs, leads[:EARLY_GAMES])),
         'homestand': runs[True], 'trip': runs[False],
         'trips': sum(1 for i, f in enumerate(flags) if not f and (i == 0 or flags[i - 1])),
     }
@@ -166,6 +171,9 @@ def check_balance(games):
         for n, (low, high) in OPENING_HOME_GAMES.items():
             if not low <= b['home'][n] <= high:
                 bad.append(f"team {team}: {b['home'][n]} of first {n} at home, allowed {low}-{high}")
+        if b['early'] > MAX_LEAD_EARLY:
+            bad.append(f"team {team}: home-minus-road reaches {b['early']} in the first {EARLY_GAMES} games, "
+                       f'allowed {MAX_LEAD_EARLY}')
         if max(b['high'], -b['low']) > MAX_LEAD:
             bad.append(f"team {team}: home-minus-road reaches {b['high']:+d}/{b['low']:+d}, "
                        f'allowed +/-{MAX_LEAD}')
@@ -227,6 +235,48 @@ def rounds_of(games):
     return dict(sorted(rounds.items()))
 
 
+def stands(log):
+    """Number of series in each homestand and road trip, in order."""
+    result, last = [], None
+    for _, is_home, opponent in log:
+        if (opponent, is_home) != last:
+            if last and last[1] == is_home:
+                result[-1] += 1
+            else:
+                result.append(1)
+            last = (opponent, is_home)
+    return result
+
+
+def longest_alternation(log):
+    """Most series in a row where the team switches between home and road every time."""
+    sizes = stands(log)
+    # The last series of one stand, any one-series stands after it, and the first of the next.
+    best = run = 1
+    for size in sizes[1:]:
+        run += 1
+        best = max(best, run)
+        if size > 1:
+            run = 1
+    return best
+
+
+def home_openers(all_games):
+    """How many seasons each team starts at home."""
+    count = Counter(dict.fromkeys(TEAMS, 0))
+    for games in all_games.values():
+        count.update(t for t, log in team_games(games).items() if log[0][1])
+    return count
+
+
+def check_openers(all_games):
+    count = home_openers(all_games)
+    low, high = min(count.values()), max(count.values())
+    if high - low <= MAX_OPENER_SPREAD:
+        return []
+    return [f'home openers range from {low} to {high} per team, allowed a spread of {MAX_OPENER_SPREAD}']
+
+
 def check_rhythm(games):
     """Season files only: rematch spacing, early division play and interleague weeks."""
     bad = []
@@ -271,6 +321,9 @@ def check_final_weekend_rotation(all_games):
 
 
 def summary(games):
+    logs = team_games(games).values()
+    sizes = [size for log in logs for size in stands(log)]
+    choppy = sum(longest_alternation(log) > TARGET_ALTERNATING for log in logs)
     stats = [balance(log) for log in team_games(games).values()]
     lines = [f"first {n:2}: {min(s['home'][n] for s in stats)}-{max(s['home'][n] for s in stats)} at home"
              for n in OPENING_HOME_GAMES]
@@ -278,6 +331,9 @@ def summary(games):
     lines.append(f"longest homestand {max(s['homestand'] for s in stats)}, "
                  f"longest road trip {max(s['trip'] for s in stats)}, "
                  f"average road trips per team {sum(s['trips'] for s in stats) / len(stats):.1f}")
+    lines.append(f'one-series homestands and trips: {sizes.count(1) / len(sizes):.0%}')
+    lines.append(f'most series in a row switching home/road: {max(map(longest_alternation, logs))} '
+                 f'(goal {TARGET_ALTERNATING}, missed by {choppy} teams)')
     return lines
 
 
@@ -337,6 +393,9 @@ def main():
         print(f'Files {min(group)}-{max(group)}')
         report('interleague rotation', check_rotation(group))
         report('final weekend rotation', check_final_weekend_rotation(group))
+    if args.actuals:
+        print('All seasons')
+        report('home openers', check_openers(all_games))
     sys.exit(1 if failures else 0)
 
 
