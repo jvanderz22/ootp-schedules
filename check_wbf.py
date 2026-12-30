@@ -37,6 +37,7 @@ MAX_DAYS_WITHOUT_OFF = 20  # from the file header
 MIN_ROUNDS_BETWEEN = 3      # rounds between two meetings of the same teams
 EARLY_SLOTS = 4             # half-weeks: the first two weeks
 EARLY_DIVISION_ROUNDS = 2
+FINISH_HOME_SERIES = (1, 3)  # of the four division series in the last five; the goal is 2
 TARGET_ALTERNATING = 4      # series in a row that switch between home and road every time; a goal, not a rule
 MAX_OPENER_SPREAD = 2       # most home openers by one team minus fewest, over all seasons
 INTERLEAGUE_SLOTS = {6, 14, 15, 20, 21}     # late April, late May, mid-June
@@ -277,9 +278,21 @@ def check_openers(all_games):
     return [f'home openers range from {low} to {high} per team, allowed a spread of {MAX_OPENER_SPREAD}']
 
 
+def finish_home_series(log):
+    """How many of the division series in a team's last five are at home."""
+    team_series = {(o, h) for (o, days) in last_series(log) for day, h, _ in log if day in days}
+    rivals = Counter(o for _, _, o in log)
+    return sum(h for o, h in team_series if rivals[o] == 14)
+
+
 def check_rhythm(games):
-    """Season files only: rematch spacing, early division play and interleague weeks."""
+    """Season files only: home/road split of the finish, rematch spacing, early division play and interleague weeks."""
     bad = []
+    low, high = FINISH_HOME_SERIES
+    for team, log in team_games(games).items():
+        if not low <= finish_home_series(log) <= high:
+            bad.append(f'team {team} hosts {finish_home_series(log)} of its last 4 division series, '
+                       f'allowed {low}-{high}')
     rounds = rounds_of(games)
     last = {}
     for i, pairs in enumerate(rounds.values()):
@@ -334,6 +347,9 @@ def summary(games):
     lines.append(f'one-series homestands and trips: {sizes.count(1) / len(sizes):.0%}')
     lines.append(f'most series in a row switching home/road: {max(map(longest_alternation, logs))} '
                  f'(goal {TARGET_ALTERNATING}, missed by {choppy} teams)')
+    finish = Counter(map(finish_home_series, logs))
+    lines.append('division series at home in the last five: '
+                 + ', '.join(f'{n} for {finish[n]} teams' for n in sorted(finish)))
     return lines
 
 

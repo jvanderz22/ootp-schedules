@@ -1,9 +1,9 @@
 """Shared by rebalance_wbf.py and make_actuals.py: renumber teams and write schedule files."""
 import re
 
-from check_wbf import (EARLY_DIVISION_ROUNDS, EARLY_GAMES, FILES, TARGET_ALTERNATING, MAX_DAYS_WITHOUT_OFF,
-                       MAX_LEAD, MAX_LEAD_EARLY, MIN_ROUNDS_BETWEEN, OPENING_HOME_GAMES, TEAMS,
-                       division, expected_opponent, final_weekend_outsiders, league)
+from check_wbf import (EARLY_DIVISION_ROUNDS, EARLY_GAMES, FILES, FINISH_HOME_SERIES, MAX_DAYS_WITHOUT_OFF,
+                       MAX_LEAD, MAX_LEAD_EARLY, MIN_ROUNDS_BETWEEN, OPENING_HOME_GAMES, TARGET_ALTERNATING,
+                       TEAMS, division, expected_opponent, final_weekend_outsiders, league)
 
 LONGEST_STAND = 13  # games; the legacy files allow 14
 
@@ -102,6 +102,7 @@ HEADER = """\
 # In its last 5 series every team plays each of its 4 division rivals once,
 # plus one series against another division of its own league. With 5 teams in
 # a division one always sits out, so 4 of 5 is the most possible.
+# Every team hosts {finish_low} to {finish_high} of those 4 division series, and 2 where possible.
 #
 # The team that plays outside its division on the final weekend rotates.
 # In this file it is team {place} of each division:
@@ -166,7 +167,7 @@ def header(number, cycle, year=None):
         outsiders=', '.join(str(first + place) for first in range(0, 40, 5)),
         windows='\n'.join(f'#  - {low} to {high} of the first {n} games at home'
                           for n, (low, high) in OPENING_HOME_GAMES.items()),
-        lead=MAX_LEAD, early_lead=MAX_LEAD_EARLY, early_games=EARLY_GAMES, alternating=TARGET_ALTERNATING,
+        finish_low=FINISH_HOME_SERIES[0], finish_high=FINISH_HOME_SERIES[1], lead=MAX_LEAD, early_lead=MAX_LEAD_EARLY, early_games=EARLY_GAMES, alternating=TARGET_ALTERNATING,
         stand=LONGEST_STAND, streak=MAX_DAYS_WITHOUT_OFF)
 
 

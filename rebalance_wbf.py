@@ -27,15 +27,16 @@ from pathlib import Path
 from ortools.sat.python import cp_model
 
 from check_wbf import (FILES, MAX_DAYS_WITHOUT_OFF, TARGET_ALTERNATING, MAX_LEAD, MAX_LEAD_EARLY,
-                       EARLY_GAMES, OPENING_HOME_GAMES, ROOT, TEAMS,
+                       EARLY_GAMES, FINISH_HOME_SERIES, OPENING_HOME_GAMES, ROOT, TEAMS,
                        division, league, load, team_games)
 from wbf_files import LONGEST_STAND, rotate, write
 
 LAST_DAY = 182
 
-# Travel goals, as costs next to 1 for each home/road switch. The limits always come first.
+# Goals, as costs next to 1 for each home/road switch. The limits always come first.
 SINGLE_SERIES_COST = 2  # a homestand or trip of one series
 ALTERNATING_COST = 10   # switching for more than TARGET_ALTERNATING series in a row
+UNEVEN_FINISH_COST = 2  # hosting 1 or 3 of the last four division series instead of 2
 
 # Rounds are numbered 2 * week, plus 1 for the weekend half. {slot: legacy round}
 # Chosen from every order of the closest round robin to keep rematches spread out.
@@ -139,7 +140,7 @@ def choose_hosts(series, seconds, workers=0, open_at_home=()):
             model.add(low_hosts[group[0]] + low_hosts[group[1]] == 1)
     one_offs = {group[0] for group in groups.values() if len(group) == 1}
 
-    switches, singles, overs = [], [], []
+    switches, singles, overs, uneven = [], [], [], []
     for team in TEAMS:
         mine = [i for i, (_, pair) in enumerate(series) if team in pair]
         # Four single interleague series: host two.
@@ -147,6 +148,14 @@ def choose_hosts(series, seconds, workers=0, open_at_home=()):
 
         if team in open_at_home:
             model.add(at_home(mine[0], team) == 1)
+
+        # Share out the closing division series: 1 to 3 at home, and 2 if possible.
+        closing = sum(at_home(i, team) for i in mine[-5:] if same_division(series[i][1]))
+        model.add_linear_constraint(closing, *FINISH_HOME_SERIES)
+        off = model.new_int_var(0, 4, '')
+        model.add(off >= closing - 2)
+        model.add(off >= 2 - closing)
+        uneven.append(off)
 
         mine_switches = []
         played = home_games = 0
@@ -189,11 +198,18 @@ def choose_hosts(series, seconds, workers=0, open_at_home=()):
             single = model.new_bool_var('')
             model.add(single >= before + after - 1)
             singles.append(single)
-    # Finding any answer is much quicker without a goal, so do that first and improve on it.
-    first = run(model, seconds, 'set of hosts', workers)
+    # Finding any answer is much quicker without goals, so do that first and improve on it.
+    # Start from one without long home/road switching if possible: it is slow to remove later.
+    try:
+        smooth = model.clone()
+        smooth.add(sum(smooth.get_bool_var_from_proto_index(over.index) for over in overs) == 0)
+        first = run(smooth, seconds, 'set of hosts', workers)
+    except NoSchedule:
+        first = run(model, seconds, 'set of hosts', workers)
     for i, variable in enumerate(low_hosts):
         model.add_hint(variable, first.value(variable))
-    model.minimize(sum(switches) + SINGLE_SERIES_COST * sum(singles) + ALTERNATING_COST * sum(overs))
+    model.minimize(sum(switches) + SINGLE_SERIES_COST * sum(singles) + ALTERNATING_COST * sum(overs)
+                   + UNEVEN_FINISH_COST * sum(uneven))
     solver = run(model, seconds, 'set of hosts', workers)
     return {(day, pair): min(pair) if solver.value(low_hosts[i]) else max(pair)
             for i, (days, pair) in enumerate(series) for day in days}
